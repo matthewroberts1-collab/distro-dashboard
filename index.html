@@ -1,0 +1,297 @@
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1a1a1a;background:#fff;padding:16px;font-size:13px}
+.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px}
+.title{font-size:18px;font-weight:600}
+.sub{font-size:11px;color:#888;margin-top:2px}
+.periods{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.pbtn{padding:5px 12px;border:1px solid #ddd;border-radius:6px;background:#f8f8f8;cursor:pointer;font-size:11px;font-weight:500;color:#666}
+.pbtn.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.channels{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px;align-items:center}
+.cbtn{padding:2px 8px;border:1px solid #ddd;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:10px;color:#999}
+.cbtn.active{background:#eef;border-color:#66c;color:#339;font-weight:500}
+.clbl{font-size:10px;color:#aaa;margin-right:4px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}
+.card{background:#f5f5f5;border-radius:8px;padding:12px 14px}
+.card .lbl{font-size:10px;color:#999;letter-spacing:.3px;text-transform:uppercase}
+.card .val{font-size:20px;font-weight:600;margin-top:4px}
+.card .chg{font-size:11px;margin-top:2px}
+.pos{color:#16a34a}.neg{color:#dc2626}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tab{padding:5px 14px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500;background:transparent;border:1px solid #ddd;color:#888}
+.tab.active{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+.tbl{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap}
+.tbl th{padding:7px 6px;font-weight:500;color:#888;text-align:right;border-bottom:1px solid #e5e5e5;background:#f8f8f8;position:sticky;top:0}
+.tbl th:first-child{text-align:left}
+.tbl td{padding:5px 6px;text-align:right}
+.tbl td:first-child{text-align:left;font-weight:500;color:#1a1a1a}
+.tbl tr:nth-child(even){background:#fafafa}
+.tbl .totrow{border-top:2px solid #ccc;font-weight:600;background:#eef2ff!important}
+.tbl .chgcol{font-size:10px}
+.daterange{font-size:11px;color:#888;margin-bottom:12px}
+.daterange strong{color:#1a1a1a}
+.custom-dates{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.custom-dates input{font-size:12px;padding:4px 8px;border:1px solid #ddd;border-radius:4px}
+.custom-dates span{font-size:12px;color:#888}
+.twrap{overflow-x:auto;border:1px solid #e5e5e5;border-radius:10px}
+.loading{text-align:center;padding:60px;color:#888;font-size:14px}
+.err{text-align:center;padding:40px;color:#c00}
+#url-config{background:#f0f7ff;border:1px solid #bdd;border-radius:10px;padding:20px;margin-bottom:20px}
+#url-config label{font-size:13px;font-weight:500;display:block;margin-bottom:6px}
+#url-config input{width:100%;padding:8px 12px;border:1px solid #ccc;border-radius:6px;font-size:12px;margin-bottom:8px}
+#url-config button{padding:8px 20px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500}
+#url-config .hint{font-size:11px;color:#888;margin-top:4px}
+</style>
+
+<div id="app">
+  <div id="url-config">
+    <label>Google Sheets Published CSV URL</label>
+    <input type="text" id="csv-url" placeholder="https://docs.google.com/spreadsheets/d/e/2PACX-.../pub?gid=0&single=true&output=csv" />
+    <button onclick="loadFromUrl()">Load data</button>
+    <div class="hint">Go to your Google Sheet → File → Share → Publish to web → select RawData tab → CSV → copy the URL and paste it here.<br>The dashboard will remember this URL in your browser.</div>
+  </div>
+  <div id="dashboard" style="display:none"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script>
+const TODAY = new Date(new Date().toISOString().slice(0,10)+"T00:00:00");
+const TY=TODAY.getFullYear(),TM=TODAY.getMonth(),TD=TODAY.getDate();
+
+const PERIODS=[
+  {l:"MTD",k:"mtd"},{l:"QTD",k:"qtd"},{l:"YTD",k:"ytd"},
+  {l:"Last Week",k:"lw"},{l:"Last Month",k:"lm"},
+  {l:"Last Quarter",k:"lq"},{l:"Last Year",k:"ly"},
+  {l:"Custom",k:"custom"}
+];
+
+let DATA=[],CHANNELS=[],period="mtd",selCh=new Set(),view="table";
+let customS="",customE="";
+
+function getRange(k,cs,ce){
+  switch(k){
+    case"mtd":return[new Date(TY,TM,1),TODAY];
+    case"qtd":return[new Date(TY,Math.floor(TM/3)*3,1),TODAY];
+    case"ytd":return[new Date(TY,0,1),TODAY];
+    case"lw":{const d=TODAY.getDay();return[new Date(TY,TM,TD-d-7),new Date(TY,TM,TD-d-1)];}
+    case"lm":return[new Date(TY,TM-1,1),new Date(TY,TM,0)];
+    case"lq":{const q=Math.floor(TM/3),p=q===0?3:q-1,y=q===0?TY-1:TY;return[new Date(y,p*3,1),new Date(y,p*3+3,0)];}
+    case"ly":return[new Date(TY-1,0,1),new Date(TY-1,11,31)];
+    case"custom":return[cs?new Date(cs+"T00:00:00"):new Date(TY,TM,1),ce?new Date(ce+"T00:00:00"):TODAY];
+    default:return[new Date(TY,TM,1),TODAY];
+  }
+}
+function getPrior(k,cs,ce){
+  const[s,e]=getRange(k,cs,ce),days=Math.round((e-s)/864e5);
+  switch(k){
+    case"mtd":return[new Date(TY,TM-1,1),new Date(TY,TM-1,Math.min(TD,new Date(TY,TM,0).getDate()))];
+    case"qtd":{const q=Math.floor(TM/3),p=q===0?3:q-1,y=q===0?TY-1:TY,d=Math.round((TODAY-new Date(TY,q*3,1))/864e5),ps=new Date(y,p*3,1);return[ps,new Date(ps.getTime()+d*864e5)];}
+    case"ytd":return[new Date(TY-1,0,1),new Date(TY-1,TM,Math.min(TD,new Date(TY-1,TM+1,0).getDate()))];
+    case"lw":{const d=TODAY.getDay();return[new Date(TY,TM,TD-d-14),new Date(TY,TM,TD-d-8)];}
+    case"lm":return[new Date(TY,TM-2,1),new Date(TY,TM-1,0)];
+    case"lq":{const q=Math.floor(TM/3),p=q===0?3:q-1,pp=p===0?3:p-1,y=q===0?TY-1:TY,yy=p===0?y-1:y;return[new Date(yy,pp*3,1),new Date(yy,pp*3+3,0)];}
+    case"ly":return[new Date(TY-2,0,1),new Date(TY-2,11,31)];
+    case"custom":{const ps=new Date(s.getTime()-(days+1)*864e5);return[ps,new Date(ps.getTime()+days*864e5)];}
+    default:return null;
+  }
+}
+function getYoY(k,cs,ce){const[s,e]=getRange(k,cs,ce);return[new Date(s.getFullYear()-1,s.getMonth(),s.getDate()),new Date(e.getFullYear()-1,e.getMonth(),e.getDate())];}
+
+function filt(rows,s,e){return rows.filter(r=>{const d=new Date(r.DT);return d>=s&&d<=e;});}
+function agg(rows){
+  const gb=rows.reduce((a,r)=>a+(r.GROSS_BOOKINGS||0),0);
+  return{gb,nb:rows.reduce((a,r)=>a+(r.NET_BOOKINGS||0),0),
+    gbv:rows.reduce((a,r)=>a+(r.GBV||0),0),nbv:rows.reduce((a,r)=>a+(r.NBV||0),0),
+    sv:rows.reduce((a,r)=>a+(r.CIV||0),0),
+    bw:gb?rows.reduce((a,r)=>a+(r.SUM_BOOK_WINDOW||0),0)/gb:0,
+    los:gb?rows.reduce((a,r)=>a+(r.SUM_NIGHTS||0),0)/gb:0,
+    oc:rows.reduce((a,r)=>a+(r.OWNER_CXL_COUNT||0),0),
+    or_:rows.reduce((a,r)=>a+(r.OWNER_CXL_REV||0),0),
+    gc:rows.reduce((a,r)=>a+(r.GUEST_CXL_COUNT||0),0),
+    gr:rows.reduce((a,r)=>a+(r.GUEST_CXL_REV||0),0),
+    ocr:gb?rows.reduce((a,r)=>a+(r.OWNER_CXL_COUNT||0),0)/gb:0,
+    gcr:gb?rows.reduce((a,r)=>a+(r.GUEST_CXL_COUNT||0),0)/gb:0};
+}
+const pc=(c,p)=>p!=null&&p!==0?(c-p)/p:null;
+const fN=v=>v==null?"":Math.round(v).toLocaleString();
+const f$=v=>v==null?"":"$"+Math.round(v).toLocaleString();
+const fP=v=>v==null?"":(v*100).toFixed(1)+"%";
+const fD=v=>v==null?"":v.toFixed(1);
+const fC=v=>v==null?"—":(v>=0?"+":"")+(v*100).toFixed(1)+"%";
+const fDt=d=>d.toISOString().slice(0,10);
+const chgCls=(v,inv)=>v==null?"":(inv?(v<=0?"pos":"neg"):(v>=0?"pos":"neg"));
+
+function render(){
+  const sel=r=>selCh.has(r.CHANNEL);
+  const[cr,pr_,yr]=[ getRange(period,customS,customE), getPrior(period,customS,customE), getYoY(period,customS,customE)];
+  const cur=filt(DATA,cr[0],cr[1]).filter(sel);
+  const pri=pr_?filt(DATA,pr_[0],pr_[1]).filter(sel):[];
+  const yoy=filt(DATA,yr[0],yr[1]).filter(sel);
+  const t=agg(cur),pt=agg(pri),yt=agg(yoy);
+
+  const byCh={},pByCh={},yByCh={};
+  cur.forEach(r=>{(byCh[r.CHANNEL]=byCh[r.CHANNEL]||[]).push(r);});
+  pri.forEach(r=>{(pByCh[r.CHANNEL]=pByCh[r.CHANNEL]||[]).push(r);});
+  yoy.forEach(r=>{(yByCh[r.CHANNEL]=yByCh[r.CHANNEL]||[]).push(r);});
+  const chData=Object.entries(byCh).map(([ch,rows])=>({ch,...agg(rows)})).sort((a,b)=>b.gbv-a.gbv);
+  const pChData={},yChData={};
+  Object.entries(pByCh).forEach(([ch,rows])=>pChData[ch]=agg(rows));
+  Object.entries(yByCh).forEach(([ch,rows])=>yChData[ch]=agg(rows));
+
+  let h='';
+  // Periods
+  h+='<div class="periods">';
+  PERIODS.forEach(p=>{h+=`<div class="pbtn${period===p.k?" active":""}" onclick="setPeriod('${p.k}')">${p.l}</div>`;});
+  h+='</div>';
+  if(period==="custom"){
+    h+=`<div class="custom-dates"><input type="date" id="cs" value="${customS}" onchange="setCustom()"><span>to</span><input type="date" id="ce" value="${customE}" onchange="setCustom()"></div>`;
+  }
+  // Channels
+  h+='<div class="channels"><span class="clbl">Channels:</span>';
+  h+=`<div class="cbtn" onclick="selAll()">All</div>`;
+  CHANNELS.forEach(ch=>{h+=`<div class="cbtn${selCh.has(ch)?" active":""}" onclick="togCh('${ch}')">${ch}</div>`;});
+  h+='</div>';
+  // Date range
+  h+=`<div class="daterange">Current: <strong>${fDt(cr[0])} – ${fDt(cr[1])}</strong> | Prior: ${pr_?fDt(pr_[0])+" – "+fDt(pr_[1]):"N/A"} | YoY: ${fDt(yr[0])} – ${fDt(yr[1])}</div>`;
+  // Cards
+  const card=(l,v,p,tp)=>{const d=pc(v,p);return`<div class="card"><div class="lbl">${l}</div><div class="val">${tp==="$"?f$(v):tp==="%"?fP(v):tp==="d"?fD(v):fN(v)}</div>${d!=null?`<div class="chg ${chgCls(d,l.includes("Cxl"))}">${fC(d)} vs prior</div>`:""}</div>`;};
+  h+='<div class="cards">';
+  h+=card("Gross Bookings",t.gb,pt.gb,"n")+card("Net Bookings",t.nb,pt.nb,"n")+card("GBV",t.gbv,pt.gbv,"$")+card("NBV",t.nbv,pt.nbv,"$");
+  h+='</div><div class="cards">';
+  h+=card("SV (Stayed Value)",t.sv,pt.sv,"$")+card("Avg Book Window",t.bw,pt.bw,"d")+card("Avg LOS",t.los,pt.los,"d")+card("Owner Cxl Rate",t.ocr,pt.ocr,"%");
+  h+='</div>';
+  // Tabs
+  h+='<div class="tabs">';
+  ["table","yoy"].forEach(v=>{h+=`<div class="tab${view===v?" active":""}" onclick="setView('${v}')">${v==="table"?"Channel Scorecard":"YoY Comparison"}</div>`;});
+  h+='</div>';
+
+  if(view==="table"){
+    const hs=["Channel","GB","±","NB","±","GBV","Shr","±","NBV","Shr","±","SV","Shr","±","BW","±","LOS","±","OCxl","O%","±","ORev","GCxl","G%","±","GRev"];
+    h+='<div class="twrap"><table class="tbl"><thead><tr>';
+    hs.forEach(x=>{h+=`<th>${x}</th>`;});
+    h+='</tr></thead><tbody>';
+    chData.forEach(r=>{
+      const p=pChData[r.ch]||{};
+      const cc=(v,inv)=>{const d=pc(v,undefined);return"";};
+      h+=`<tr>
+        <td>${r.ch}</td>
+        <td>${fN(r.gb)}</td><td class="chgcol ${chgCls(pc(r.gb,p.gb))}">${fC(pc(r.gb,p.gb))}</td>
+        <td>${fN(r.nb)}</td><td class="chgcol ${chgCls(pc(r.nb,p.nb))}">${fC(pc(r.nb,p.nb))}</td>
+        <td>${f$(r.gbv)}</td><td style="color:#888;font-size:10px">${t.gbv?((r.gbv/t.gbv)*100).toFixed(1)+"%":""}</td><td class="chgcol ${chgCls(pc(r.gbv,p.gbv))}">${fC(pc(r.gbv,p.gbv))}</td>
+        <td>${f$(r.nbv)}</td><td style="color:#888;font-size:10px">${t.nbv?((r.nbv/t.nbv)*100).toFixed(1)+"%":""}</td><td class="chgcol ${chgCls(pc(r.nbv,p.nbv))}">${fC(pc(r.nbv,p.nbv))}</td>
+        <td>${f$(r.sv)}</td><td style="color:#888;font-size:10px">${t.sv?((r.sv/t.sv)*100).toFixed(1)+"%":""}</td><td class="chgcol ${chgCls(pc(r.sv,p.sv))}">${fC(pc(r.sv,p.sv))}</td>
+        <td>${fD(r.bw)}</td><td class="chgcol ${chgCls(pc(r.bw,p.bw))}">${fC(pc(r.bw,p.bw))}</td>
+        <td>${fD(r.los)}</td><td class="chgcol ${chgCls(pc(r.los,p.los))}">${fC(pc(r.los,p.los))}</td>
+        <td>${fN(r.oc)}</td><td style="color:#c00">${fP(r.ocr)}</td><td class="chgcol ${chgCls(pc(r.ocr,p.ocr),true)}">${fC(pc(r.ocr,p.ocr))}</td>
+        <td>${f$(r.or_)}</td>
+        <td>${fN(r.gc)}</td><td style="color:#c00">${fP(r.gcr)}</td><td class="chgcol ${chgCls(pc(r.gcr,p.gcr),true)}">${fC(pc(r.gcr,p.gcr))}</td>
+        <td>${f$(r.gr)}</td>
+      </tr>`;
+    });
+    h+=`<tr class="totrow">
+      <td>TOTAL</td>
+      <td>${fN(t.gb)}</td><td class="chgcol ${chgCls(pc(t.gb,pt.gb))}">${fC(pc(t.gb,pt.gb))}</td>
+      <td>${fN(t.nb)}</td><td class="chgcol ${chgCls(pc(t.nb,pt.nb))}">${fC(pc(t.nb,pt.nb))}</td>
+      <td>${f$(t.gbv)}</td><td>100%</td><td class="chgcol ${chgCls(pc(t.gbv,pt.gbv))}">${fC(pc(t.gbv,pt.gbv))}</td>
+      <td>${f$(t.nbv)}</td><td>100%</td><td class="chgcol ${chgCls(pc(t.nbv,pt.nbv))}">${fC(pc(t.nbv,pt.nbv))}</td>
+      <td>${f$(t.sv)}</td><td>100%</td><td class="chgcol ${chgCls(pc(t.sv,pt.sv))}">${fC(pc(t.sv,pt.sv))}</td>
+      <td>${fD(t.bw)}</td><td class="chgcol ${chgCls(pc(t.bw,pt.bw))}">${fC(pc(t.bw,pt.bw))}</td>
+      <td>${fD(t.los)}</td><td class="chgcol ${chgCls(pc(t.los,pt.los))}">${fC(pc(t.los,pt.los))}</td>
+      <td>${fN(t.oc)}</td><td style="color:#c00">${fP(t.ocr)}</td><td class="chgcol ${chgCls(pc(t.ocr,pt.ocr),true)}">${fC(pc(t.ocr,pt.ocr))}</td>
+      <td>${f$(t.or_)}</td>
+      <td>${fN(t.gc)}</td><td style="color:#c00">${fP(t.gcr)}</td><td class="chgcol ${chgCls(pc(t.gcr,pt.gcr),true)}">${fC(pc(t.gcr,pt.gcr))}</td>
+      <td>${f$(t.gr)}</td>
+    </tr>`;
+    h+='</tbody></table></div>';
+  }
+
+  if(view==="yoy"){
+    const yhs=["Channel","GB","YoY","GBV","YoY","NBV","YoY","SV","YoY","BW","YoY","LOS","YoY","Own %","YoY","Gst %","YoY"];
+    h+='<div class="twrap"><table class="tbl"><thead><tr>';
+    yhs.forEach(x=>{h+=`<th>${x}</th>`;});
+    h+='</tr></thead><tbody>';
+    chData.forEach(r=>{
+      const y=yChData[r.ch]||{};
+      h+=`<tr><td>${r.ch}</td>
+        <td>${fN(r.gb)}</td><td class="chgcol ${chgCls(pc(r.gb,y.gb))}">${fC(pc(r.gb,y.gb))}</td>
+        <td>${f$(r.gbv)}</td><td class="chgcol ${chgCls(pc(r.gbv,y.gbv))}">${fC(pc(r.gbv,y.gbv))}</td>
+        <td>${f$(r.nbv)}</td><td class="chgcol ${chgCls(pc(r.nbv,y.nbv))}">${fC(pc(r.nbv,y.nbv))}</td>
+        <td>${f$(r.sv)}</td><td class="chgcol ${chgCls(pc(r.sv,y.sv))}">${fC(pc(r.sv,y.sv))}</td>
+        <td>${fD(r.bw)}</td><td class="chgcol ${chgCls(pc(r.bw,y.bw))}">${fC(pc(r.bw,y.bw))}</td>
+        <td>${fD(r.los)}</td><td class="chgcol ${chgCls(pc(r.los,y.los))}">${fC(pc(r.los,y.los))}</td>
+        <td style="color:#c00">${fP(r.ocr)}</td><td class="chgcol ${chgCls(pc(r.ocr,y.ocr),true)}">${fC(pc(r.ocr,y.ocr))}</td>
+        <td style="color:#c00">${fP(r.gcr)}</td><td class="chgcol ${chgCls(pc(r.gcr,y.gcr),true)}">${fC(pc(r.gcr,y.gcr))}</td>
+      </tr>`;
+    });
+    h+=`<tr class="totrow"><td>TOTAL</td>
+      <td>${fN(t.gb)}</td><td class="chgcol ${chgCls(pc(t.gb,yt.gb))}">${fC(pc(t.gb,yt.gb))}</td>
+      <td>${f$(t.gbv)}</td><td class="chgcol ${chgCls(pc(t.gbv,yt.gbv))}">${fC(pc(t.gbv,yt.gbv))}</td>
+      <td>${f$(t.nbv)}</td><td class="chgcol ${chgCls(pc(t.nbv,yt.nbv))}">${fC(pc(t.nbv,yt.nbv))}</td>
+      <td>${f$(t.sv)}</td><td class="chgcol ${chgCls(pc(t.sv,yt.sv))}">${fC(pc(t.sv,yt.sv))}</td>
+      <td>${fD(t.bw)}</td><td class="chgcol ${chgCls(pc(t.bw,yt.bw))}">${fC(pc(t.bw,yt.bw))}</td>
+      <td>${fD(t.los)}</td><td class="chgcol ${chgCls(pc(t.los,yt.los))}">${fC(pc(t.los,yt.los))}</td>
+      <td style="color:#c00">${fP(t.ocr)}</td><td class="chgcol ${chgCls(pc(t.ocr,yt.ocr),true)}">${fC(pc(t.ocr,yt.ocr))}</td>
+      <td style="color:#c00">${fP(t.gcr)}</td><td class="chgcol ${chgCls(pc(t.gcr,yt.gcr),true)}">${fC(pc(t.gcr,yt.gcr))}</td>
+    </tr>`;
+    h+='</tbody></table></div>';
+  }
+
+  document.getElementById("dashboard").innerHTML=h;
+}
+
+function setPeriod(k){period=k;render();}
+function setView(v){view=v;render();}
+function setCustom(){customS=document.getElementById("cs").value;customE=document.getElementById("ce").value;render();}
+function togCh(ch){if(selCh.has(ch)){if(selCh.size>1)selCh.delete(ch);}else selCh.add(ch);render();}
+function selAll(){selCh=new Set(CHANNELS);render();}
+
+function processData(results){
+  DATA=results.data.filter(r=>r.CHANNEL).map(r=>({
+    CHANNEL:r.CHANNEL,DT:r.DT,
+    GROSS_BOOKINGS:+r.GROSS_BOOKINGS||0,NET_BOOKINGS:+r.NET_BOOKINGS||0,
+    GBV:+r.GBV||0,NBV:+r.NBV||0,SUM_BOOK_WINDOW:+r.SUM_BOOK_WINDOW||0,
+    SUM_NIGHTS:+r.SUM_NIGHTS||0,CIV:+r.CIV||0,
+    OWNER_CXL_COUNT:+r.OWNER_CXL_COUNT||0,OWNER_CXL_REV:+r.OWNER_CXL_REV||0,
+    GUEST_CXL_COUNT:+r.GUEST_CXL_COUNT||0,GUEST_CXL_REV:+r.GUEST_CXL_REV||0
+  }));
+  CHANNELS=[...new Set(DATA.map(r=>r.CHANNEL))].sort();
+  selCh=new Set(CHANNELS);
+  const today=fDt(TODAY);
+  customS=TY+"-"+(TM+1).toString().padStart(2,"0")+"-01";
+  customE=today;
+  document.getElementById("url-config").style.display="none";
+  document.getElementById("dashboard").style.display="block";
+  render();
+}
+
+function loadFromUrl(){
+  const url=document.getElementById("csv-url").value.trim();
+  if(!url){alert("Please paste the published CSV URL");return;}
+  localStorage.setItem("distro_csv_url",url);
+  document.getElementById("url-config").innerHTML='<div class="loading">Loading data from Google Sheets...</div>';
+  Papa.parse(url,{download:true,header:true,dynamicTyping:true,skipEmptyLines:true,complete:processData,
+    error:function(e){document.getElementById("url-config").innerHTML='<div class="err">Error loading data: '+e.message+'<br>Check that the URL is a published CSV link.</div>';}
+  });
+}
+
+// Auto-load from hardcoded URL
+const SHEET_URL="https://docs.google.com/spreadsheets/d/e/2PACX-1vTxsyqcHIIcWOKrL7gaOuNJnPemtCGutG8keOP3b1VHyA3kTRD608X1q7ZvlB6b83eZBG-VrnndANuv/pub?gid=0&single=true&output=csv";
+
+// Fetch via cors proxy to avoid cross-origin block
+document.getElementById("url-config").innerHTML='<div class="loading">Loading data from Google Sheets...</div>';
+fetch("https://corsproxy.io/?"+encodeURIComponent(SHEET_URL))
+  .then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.text();})
+  .then(text=>{
+    const results=Papa.parse(text,{header:true,dynamicTyping:true,skipEmptyLines:true});
+    processData(results);
+  })
+  .catch(e=>{
+    // Fallback: try direct fetch in case cors proxy is down
+    Papa.parse(SHEET_URL,{download:true,header:true,dynamicTyping:true,skipEmptyLines:true,
+      complete:processData,
+      error:function(e2){
+        document.getElementById("url-config").innerHTML='<div class="err">Could not load data. Try refreshing the page.<br>If the problem persists, check that the Google Sheet is still published.</div>';
+      }
+    });
+  });
+</script>
